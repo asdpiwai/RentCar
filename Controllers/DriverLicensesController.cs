@@ -15,7 +15,6 @@ namespace Rentcar.Controllers
             _dbContext = dbContext;
         }
 
-        [HttpGet]
-        public async Task<ActionResult<ResponseDriverLicenseDto>> 
+        
     }
 }

@@ -9,6 +9,15 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 builder.Services.AddControllers();
 
+
+var issuer = builder.Configuration["Jwt:Issuer"];
+var audience = builder.Configuration["Jwt:Audience"];
+var isExpiresMinutesValid = int.TryParse(builder.Configuration["Jwt:ExpiresMinutes"], out int expiresMinutes);
+if (issuer is null) throw new Exception("Текст ошибки");
+if (audience is null) throw new Exception("Текст ошибки");
+if (!isExpiresMinutesValid) throw new Exception("Текст ошибки");
+
+
 var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
