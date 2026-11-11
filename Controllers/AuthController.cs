@@ -6,6 +6,9 @@ using Microsoft.AspNetCore.Identity;
 using Rentcar.Models.Entities;
 using Rentcar.Models.Enums;
 using System.Security.Claims;
+using System.Text;
+using Microsoft.IdentityModel.Tokens;
+using System.IdentityModel.Tokens.Jwt;
 
 namespace Rentcar.Controllers
 {
@@ -14,12 +17,14 @@ namespace Rentcar.Controllers
     public class AuthController : ControllerBase
     {
         private readonly RentcarDbContext _dbContext;
-        public AuthController (RentcarDbContext rentcarDbContext)
+        private readonly IConfiguration _configuration;
+        public AuthController (RentcarDbContext rentcarDbContext, IConfiguration configuration)
         {
             _dbContext = rentcarDbContext;
+            _configuration = configuration;
         }
 
-        [HttpPost]
+        [HttpPost("register")]
         public async Task<ActionResult<ResponseRegistrationDto>> Register (CreateCustomerRegistrationDto createCustomerRegistrationDto)
         {
             var email = createCustomerRegistrationDto.Email.Trim().ToLowerInvariant();
@@ -60,9 +65,11 @@ namespace Rentcar.Controllers
             return StatusCode(StatusCodes.Status201Created, responseRegistrationDto);
         }
 
+        [HttpPost("login")]
         public async Task<ActionResult<ResponseLoginDto>> Login(LoginDto loginDto)
         {
-            var account = await _dbContext.UserAccounts.FirstOrDefaultAsync(a => a.Email == loginDto.Email);
+            var email = loginDto.Email.Trim().ToLowerInvariant();
+            var account = await _dbContext.UserAccounts.FirstOrDefaultAsync(a => a.Email == email);
             if (account == null) return Unauthorized("Неверный Email или пароль");
             if (account.IsBlocked) return StatusCode(StatusCodes.Status403Forbidden, account.BlockReason != null ? account.BlockReason : "Аккаунт заблокирован по неизвестной причине");
             var passwordHasher = new PasswordHasher<UserAccount>();
@@ -74,8 +81,22 @@ namespace Rentcar.Controllers
                 new Claim(ClaimTypes.NameIdentifier, account.Id.ToString()),
                 new Claim(ClaimTypes.Role, account.Role.ToString()),
             };
-            return Ok();
-
+            var key = _configuration["Jwt:Key"];
+            if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("Jwt:Key не задан");
+            var symmetricSecurityKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key));
+            var signingCredentials = new SigningCredentials(symmetricSecurityKey, SecurityAlgorithms.HmacSha256);
+            var timeNow = DateTime.UtcNow;
+            var expiresMinutes = int.Parse(_configuration["Jwt:ExpiresMinutes"]!);
+            var jwtSecurityToken = new JwtSecurityToken(_configuration["Jwt:Issuer"], _configuration["Jwt:Audience"], claims, timeNow, timeNow.AddMinutes(expiresMinutes), signingCredentials);
+            var jwtSecurityTokenHandler = new JwtSecurityTokenHandler();
+            var jwt = jwtSecurityTokenHandler.WriteToken(jwtSecurityToken);
+            var responseLoginDto = new ResponseLoginDto()
+            {
+                Email = account.Email,
+                Message = "Авторизация прошла успешно",
+                AccessToken = jwt
+            };
+            return Ok(responseLoginDto);
         }
     }
 }
