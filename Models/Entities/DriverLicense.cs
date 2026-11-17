@@ -13,7 +13,7 @@ namespace Rentcar.Models.Entities
         public DateOnly ExpirationDate { get; set; }
         public int PersonId { get; set; }
         public DateTime CreatedAt { get; set; }
-        public bool IsActive { get; set; }
+        public bool IsActive { get; set; } = true;
         public VerificationStatus Status { get; set; } = VerificationStatus.WaitingForVerification;
         public DateTime? VerificationDate { get; set; }
         public int? ManagerId{ get; set; }
