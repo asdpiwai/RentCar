@@ -77,9 +77,6 @@ namespace Rentcar.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
-                    b.Property<bool>("IsActive")
-                        .HasColumnType("boolean");
-
                     b.Property<int>("UserAccountId")
                         .HasColumnType("integer");
 
@@ -111,7 +108,7 @@ namespace Rentcar.Migrations
                     b.Property<int>("CustomerId")
                         .HasColumnType("integer");
 
-                    b.Property<int>("ManagerId")
+                    b.Property<int?>("ManagerId")
                         .HasColumnType("integer");
 
                     b.Property<int>("ReceivingBranchId")
@@ -505,9 +502,6 @@ namespace Rentcar.Migrations
                     b.Property<int>("BranchId")
                         .HasColumnType("integer");
 
-                    b.Property<bool>("IsActive")
-                        .HasColumnType("boolean");
-
                     b.Property<int>("UserAccountId")
                         .HasColumnType("integer");
 
@@ -781,8 +775,7 @@ namespace Rentcar.Migrations
                     b.HasOne("Rentcar.Models.Entities.Manager", "Manager")
                         .WithMany("Bookings")
                         .HasForeignKey("ManagerId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("Rentcar.Models.Entities.Branch", "ReceivingBranch")
                         .WithMany("ReceivingBookings")

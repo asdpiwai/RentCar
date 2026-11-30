@@ -31,8 +31,9 @@ namespace Rentcar.DTOs
         public IEnumerable<ValidationResult> Validate (ValidationContext validationContext)
         {
             var DateNow = DateOnly.FromDateTime(DateTime.UtcNow);
-            if (DateOfBirth > DateNow) yield return new ValidationResult("Дата рождения не может быть в будущем", new[] { "DateOfBirth" });
-            if (DateOfBirth.AddYears(21) > DateNow) yield return new ValidationResult("Зарегистрироваться можно только по достижении 21 года", new[] { "DateOfBirth" });
+            if (DateOfBirth == default(DateOnly)) yield return new ValidationResult("Укажите дату рождения", new[] { "DateOfBirth" });
+            else if (DateOfBirth > DateNow) yield return new ValidationResult("Дата рождения не может быть в будущем", new[] { "DateOfBirth" });
+            else if (DateOfBirth.AddYears(21) > DateNow) yield return new ValidationResult("Зарегистрироваться можно только по достижении 21 года", new[] { "DateOfBirth" });
         }
     }
 }

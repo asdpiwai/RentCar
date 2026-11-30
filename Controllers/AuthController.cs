@@ -29,20 +29,20 @@ namespace Rentcar.Controllers
         {
             var email = createCustomerRegistrationDto.Email.Trim().ToLowerInvariant();
             var phone = createCustomerRegistrationDto.PhoneNumber.Trim();
-            var emailUserAccount = await _dbContext.UserAccounts.FirstOrDefaultAsync(u => u.Email == email);
-            if (emailUserAccount != null) return Conflict("Аккаунт с этой почтой уже существует");
+            var userAccount = await _dbContext.UserAccounts.FirstOrDefaultAsync(u => u.Email == email);
+            if (userAccount != null) return Conflict("Аккаунт с этой почтой уже существует");
             var person = await _dbContext.Persons.FirstOrDefaultAsync(p => p.PhoneNumber == phone);
             if (person != null) return Conflict("Человек с этим номером уже зарегистрирован");
             var timeNow = DateTime.UtcNow;
-            var userAccount = new UserAccount()
+            var newUserAccount = new UserAccount()
             {
                 Email = email,
                 CreatedAt = timeNow,
                 Role = TypeRole.Customer,
             };
             var passwordHasher = new PasswordHasher<UserAccount>();
-            var passwordHash = passwordHasher.HashPassword(userAccount, createCustomerRegistrationDto.Password);
-            userAccount.PasswordHash = passwordHash;
+            var passwordHash = passwordHasher.HashPassword(newUserAccount, createCustomerRegistrationDto.Password);
+            newUserAccount.PasswordHash = passwordHash;
             var newPerson = new Person()
             {
                 Name = createCustomerRegistrationDto.Name,
@@ -52,9 +52,9 @@ namespace Rentcar.Controllers
                 PhoneNumber = phone,
                 CreatedAt = timeNow,
             };
-            userAccount.Person = newPerson;
+            newUserAccount.Person = newPerson;
             var customer = new Customer();
-            customer.UserAccount = userAccount;
+            customer.UserAccount = newUserAccount;
             _dbContext.Add(customer);
             await _dbContext.SaveChangesAsync();
             var responseRegistrationDto = new ResponseRegistrationDto
@@ -62,7 +62,7 @@ namespace Rentcar.Controllers
                 Email = email,
                 Message = "Профиль успешно создан"
             };
-            return StatusCode(StatusCodes.Status201Created, responseRegistrationDto);
+            return CreatedAtAction(nameof(CustomersController.GetCustomerProfile), "Customers", null, responseRegistrationDto);
         }
 
         [HttpPost("login")]

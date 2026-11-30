@@ -1,14 +1,18 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Rentcar.Data;
 using Rentcar.DTOs;
 using Rentcar.Models.Entities;
 using Rentcar.Models.Enums;
+using System.Security.Claims;
 
 namespace Rentcar.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [Authorize]
     public class BookingsController : ControllerBase
     {
         private readonly RentcarDbContext _dbContext;
@@ -17,12 +21,55 @@ namespace Rentcar.Controllers
             _dbContext = dbContext;
         }
 
+        private async Task<(TypeRole Role, int? CustomerId, ActionResult? Error)> ValidateUserAccount()
+        {
+            var claim = User.FindFirst(ClaimTypes.NameIdentifier);
+            if (claim == null) return (default, null, Unauthorized());
+            var isIdParsed = int.TryParse(claim.Value, out int userAccountId);
+            if (!isIdParsed) return (default, null, Unauthorized());
+            var userAccount = await _dbContext.UserAccounts.FirstOrDefaultAsync(ua => ua.Id == userAccountId);
+            if (userAccount == null) return (default, null, Forbid());
+            if (userAccount.IsBlocked) return (default, null, Forbid());
+            var claimRole = User.FindFirst(ClaimTypes.Role);
+            if (claimRole == null) return (default, null, Unauthorized());
+            var isRoleParsed = Enum.TryParse<TypeRole>(claimRole.Value, out TypeRole role);
+            if (!isRoleParsed) return (default, null, Forbid());
+            if (!(Enum.IsDefined(role))) return (default, null, Forbid());
+            if (userAccount.Role != role) return (default, null, Forbid());
+            int? customerId = null;
+            switch(role)
+            {
+                case TypeRole.Admin:
+                    var adminExists = await _dbContext.Admins.AnyAsync(a => a.UserAccountId == userAccountId);
+                    if (!adminExists) return (default, null, Forbid());
+                    break;
+                case TypeRole.Manager:
+                    var managerExists = await _dbContext.Managers.AnyAsync(m => m.UserAccountId == userAccountId);
+                    if (!managerExists) return (default, null, Forbid());
+                    break;
+                case TypeRole.Customer:
+                    var customer = await _dbContext.Customers.FirstOrDefaultAsync(c => c.UserAccountId == userAccountId);
+                    if (customer == null) return (default, null, Forbid());
+                    customerId = customer.Id;
+                    break;
+                default:
+                    return (default, null, Forbid());
+            }
+            return (role, customerId, null);
+        }
+        
         [HttpGet("{id}")]
         public async Task<ActionResult<ResponseBookingDto>> GetBooking (int id)
         {
+            var validationResult = await ValidateUserAccount();
+            if (validationResult.Error != null) return validationResult.Error;  
             var booking = await _dbContext.Bookings.FirstOrDefaultAsync(b => b.Id == id);
             if (booking == null) return NotFound();
-            ResponseBookingDto responseBookingDto = new ResponseBookingDto()
+            if (validationResult.Role == TypeRole.Customer)
+            {
+                if (validationResult.CustomerId != booking.CustomerId) return Forbid();
+            }
+            ResponseBookingDto responseBookingDtos = new ResponseBookingDto()
             {
                 Id = booking.Id,
                 CarId = booking.CarId,
@@ -34,13 +81,17 @@ namespace Rentcar.Controllers
                 Status = booking.Status,
                 CreatedAt = booking.CreatedAt,
             };
-            return Ok(responseBookingDto);
+            return Ok(responseBookingDtos);
         }
 
         [HttpGet]
         public async Task<ActionResult<List<ResponseBookingDto>>> GetBookings()
         {
-            var responseBookingDto = await _dbContext.Bookings.Select(b => new ResponseBookingDto
+            var validationResult = await ValidateUserAccount();
+            if (validationResult.Error != null) return validationResult.Error;
+            IQueryable<Booking> bookingsQuery = _dbContext.Bookings;
+            if (validationResult.Role == TypeRole.Customer) bookingsQuery = bookingsQuery.Where(b => b.CustomerId == validationResult.CustomerId);
+            var responseBookingDto = await bookingsQuery.Select(b => new ResponseBookingDto
             { 
                 Id = b.Id,
                 CarId = b.CarId,
@@ -52,12 +103,17 @@ namespace Rentcar.Controllers
                 Status = b.Status,
                 CreatedAt = b.CreatedAt,
             }).ToListAsync();
-            return Ok(responseBookingDto);
+                return Ok(responseBookingDto); 
         }
+        
 
         [HttpPost]
         public async Task<ActionResult<ResponseBookingDto>> AddBooking (CreateBookingDto createBookingDto)
         {
+            var validationResult = await ValidateUserAccount();
+            if (validationResult.Error != null) return validationResult.Error;
+            if (validationResult.Role != TypeRole.Customer) return Forbid();
+            if (validationResult.CustomerId == null) return Forbid();
             var car = await _dbContext.Cars.FirstOrDefaultAsync(c => c.Id == createBookingDto.CarId);
             if (car == null || !car.IsActive) return NotFound();
             if (car.Status != CarStatus.Available) return Conflict("Эта машина недоступна");
@@ -85,6 +141,7 @@ namespace Rentcar.Controllers
                 BookingPricePerDay = bookingPricePerDay,
                 TotalPrice = bookingPricePerDay * rentalDays,
                 CreatedAt = DateTime.UtcNow,
+                CustomerId = validationResult.CustomerId.Value
             };
             _dbContext.Bookings.Add(booking);
             await _dbContext.SaveChangesAsync();
@@ -106,7 +163,10 @@ namespace Rentcar.Controllers
         [HttpPut("{id}")]
         public async Task<ActionResult<ResponseBookingDto>> UpdateBooking (int id, CreateBookingDto createBookingDto)
         {
-            var bookings = _dbContext.Bookings;
+            var validationResult = await ValidateUserAccount();
+            if (validationResult.Error != null) return validationResult.Error;
+            IQueryable<Booking> bookings = _dbContext.Bookings;
+            if (validationResult.Role == TypeRole.Customer) bookings = bookings.Where(b => b.CustomerId == validationResult.CustomerId);
             var booking = await bookings.FirstOrDefaultAsync(b => b.Id == id);
             if (booking == null) return NotFound();
             if (booking.Status != BookingStatus.Pending && booking.Status != BookingStatus.Confirmed) return Conflict("Этот заказ уже изменить нельзя");
@@ -122,7 +182,7 @@ namespace Rentcar.Controllers
             var hasDateConflict = await bookings.Where(b => b.Id != id)
                     .Where(b => b.CarId == createBookingDto.CarId)
                     .Where(b => b.Status == BookingStatus.Active || b.Status == BookingStatus.Pending || b.Status == BookingStatus.Confirmed)
-                    .AnyAsync(b => !(createBookingDto.RentalStart >= b.RentalEnd.AddHours(1)) || !(createBookingDto.RentalEnd.AddHours(1) <= b.RentalStart));
+                    .AnyAsync(b => !(createBookingDto.RentalStart >= b.RentalEnd.AddHours(1)) && !(createBookingDto.RentalEnd.AddHours(1) <= b.RentalStart));
             if (hasDateConflict) return Conflict("Выбранное время пересекается с уже существующим бронированием");
             var category = await _dbContext.Categories.FirstOrDefaultAsync(c => c.Id == car.CategoryId);
             if (category == null || !category.IsActive) return NotFound();
@@ -157,7 +217,11 @@ namespace Rentcar.Controllers
         [HttpPatch("{id}/cancel")]
         public async Task<IActionResult> CancelBooking(int id)
         {
-            var booking = await _dbContext.Bookings.FirstOrDefaultAsync (b => b.Id == id);
+            var validationResult = await ValidateUserAccount();
+            if (validationResult.Error != null) return validationResult.Error;
+            IQueryable<Booking> bookings = _dbContext.Bookings;
+            if (validationResult.Role == TypeRole.Customer) bookings = bookings.Where(b => b.CustomerId == validationResult.CustomerId);
+            var booking = await bookings.FirstOrDefaultAsync(b => b.Id == id);
             if (booking == null) return NotFound();
             if (booking.Status != BookingStatus.Pending && booking.Status != BookingStatus.Confirmed) return Conflict("Это бронирование нельзя отменить");
             var timeNow = DateTime.UtcNow;

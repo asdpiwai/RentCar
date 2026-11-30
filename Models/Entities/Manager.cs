@@ -5,7 +5,6 @@
         public int Id { get; set; }
         public int BranchId { get; set; }
         public int UserAccountId { get; set; }
-        public bool IsActive { get; set; } = true;
         public ICollection<Booking> Bookings { get; set; } = new List<Booking>();
         public ICollection<VehicleInspection> VehicleInspections { get; set; } = new List<VehicleInspection>();
         public ICollection<AdditionalDriver> AdditionalDrivers { get; set; } = new List<AdditionalDriver>();
