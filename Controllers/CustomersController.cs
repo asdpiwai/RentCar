@@ -19,7 +19,7 @@ namespace Rentcar.Controllers
         }
 
         [HttpGet("me")]
-        [Authorize]
+        [Authorize(Roles = "Customer")]
         public async Task<ActionResult<ResponseCustomerDto>> GetCustomerProfile()
         {
             var claim = User.FindFirst(ClaimTypes.NameIdentifier);
