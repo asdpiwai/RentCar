@@ -22,7 +22,7 @@ namespace Rentcar.Controllers
         }
 
         [HttpPost("managers")]
-        public async Task<ActionResult<ResponseRegistrationDto>> AddManager(CreateManagerDto createManagerDto)
+        public async Task<ActionResult<ResponseManagerDetailsDto>> AddManager(CreateManagerDto createManagerDto)
         {
             var claim = User.FindFirst(ClaimTypes.NameIdentifier);
             if (claim == null) return Unauthorized();
@@ -70,12 +70,21 @@ namespace Rentcar.Controllers
             manager.UserAccount = newUserAccount;
             _dbContext.Add(manager);
             await _dbContext.SaveChangesAsync();
-            var responseRegistrationDto = new ResponseRegistrationDto()
+            var responseManagerDetailsDto = new ResponseManagerDetailsDto()
             {
-                Email = email,
-                Message = "Менеджер успешно создан"
+                Id = manager.Id,
+                Name = newPerson.Name,
+                Surname = newPerson.Surname,
+                Patronymic = newPerson.Patronymic,
+                DateOfBirth= newPerson.DateOfBirth,
+                PhoneNumber = newPerson.PhoneNumber,
+                Email = newUserAccount.Email,
+                IsBlocked = newUserAccount.IsBlocked,
+                BlockReason = newUserAccount.BlockReason,
+                CreatedAt = newUserAccount.CreatedAt,
+                BranchName = branch.Name
             };
-            return Ok(); //CreatedAtAction(nameof(GetManager), new {id = manager.Id}, responseRegistrationDto)
+            return CreatedAtAction(nameof(ManagersController.GetManager), "Managers", new { id = manager.Id }, responseManagerDetailsDto);
         }
     }
 }

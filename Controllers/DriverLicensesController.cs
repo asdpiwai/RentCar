@@ -38,10 +38,6 @@ namespace Rentcar.Controllers
             int? managerId = null;
             switch (role)
             {
-                case TypeRole.Admin:
-                    var adminExists = await _dbContext.Admins.AnyAsync(a => a.UserAccountId == userAccountId);
-                    if (!adminExists) return (default, null, null, Forbid());
-                    break;
                 case TypeRole.Manager:
                     var manager = await _dbContext.Managers.FirstOrDefaultAsync(m => m.UserAccountId == userAccountId);
                     if (manager == null) return (default, null, null, Forbid());
@@ -114,7 +110,7 @@ namespace Rentcar.Controllers
                 ExpirationDate = driverLicense.ExpirationDate,
                 Status = driverLicense.Status,
             };
-            return StatusCode(201, responseDriverLicenseDto);
+            return CreatedAtAction(nameof(GetDriverLicense), "DriverLicenses", null, responseDriverLicenseDto);
         }
 
         [HttpGet("pending")]
@@ -146,18 +142,8 @@ namespace Rentcar.Controllers
         [Authorize(Roles = "Manager")]
         public async Task<IActionResult> VerifyDriverLicense(int id, VerificationDriverLicenseDto verificationDriverLicenseDto)
         {
-            var claim = User.FindFirst(ClaimTypes.NameIdentifier);
-            if (claim == null) return Unauthorized();
-            var isManagerIdParsed = int.TryParse(claim.Value, out int userAccountId);
-            if (!isManagerIdParsed) return Unauthorized();
-            var managerInfo = await _dbContext.Managers
-                .Where(m => m.UserAccountId == userAccountId)
-                .Select(m => new
-                {
-                    Id = m.Id,
-                    IsBlockedAccount = m.UserAccount.IsBlocked
-                })
-                .FirstOrDefaultAsync();
+            var validateResult = await ValidateUserAccount();
+            if (validateResult.Error != null) return validateResult.Error;
             var driverLicenseInfo = await _dbContext.DriverLicenses
                 .Where(dl => dl.Id == id)
                 .Select(dl => new
@@ -165,8 +151,6 @@ namespace Rentcar.Controllers
                     DriverLicense = dl,
                     IsOwnerAccountBlockedOrMissing = dl.Person.UserAccount == null || dl.Person.UserAccount.IsBlocked
                 }).FirstOrDefaultAsync();
-            if (managerInfo == null) return Forbid();
-            if (managerInfo.IsBlockedAccount) return Forbid();
             if (driverLicenseInfo == null) return NotFound();
             if (driverLicenseInfo.DriverLicense.Status != VerificationStatus.WaitingForVerification) return Conflict();
             var dateNow = DateOnly.FromDateTime(DateTime.UtcNow);
@@ -177,11 +161,10 @@ namespace Rentcar.Controllers
             }
             driverLicenseInfo.DriverLicense.Status = verificationDriverLicenseDto.Status;
             driverLicenseInfo.DriverLicense.VerificationDate = DateTime.UtcNow;
-            driverLicenseInfo.DriverLicense.ManagerId = managerInfo.Id;
+            driverLicenseInfo.DriverLicense.ManagerId = validateResult.ManagerId;
             driverLicenseInfo.DriverLicense.RejectionReason = verificationDriverLicenseDto.RejectionReason;
             await _dbContext.SaveChangesAsync();
             return NoContent();
         }
-
     }
 }
