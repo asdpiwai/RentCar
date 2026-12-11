@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Rentcar.Data;
 using Rentcar.DTOs;
 using Rentcar.Models.Entities;
@@ -69,7 +70,15 @@ namespace Rentcar.Controllers
             manager.Branch = branch;
             manager.UserAccount = newUserAccount;
             _dbContext.Add(manager);
-            await _dbContext.SaveChangesAsync();
+            try
+            {
+                await _dbContext.SaveChangesAsync();
+            }
+            catch (DbUpdateException ex)
+            {
+                if (ex.GetBaseException() is PostgresException postgresException && postgresException.SqlState == PostgresErrorCodes.UniqueViolation) return Conflict();
+                throw;
+            }
             var responseManagerDetailsDto = new ResponseManagerDetailsDto()
             {
                 Id = manager.Id,

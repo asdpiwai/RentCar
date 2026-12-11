@@ -6,6 +6,7 @@ using Rentcar.Data;
 using Rentcar.DTOs;
 using Rentcar.Models.Entities;
 using Rentcar.Models.Enums;
+using System.Data;
 using System.Security.Claims;
 
 namespace Rentcar.Controllers
@@ -62,13 +63,11 @@ namespace Rentcar.Controllers
         public async Task<ActionResult<ResponseBookingDto>> GetBooking (int id)
         {
             var validationResult = await ValidateUserAccount();
-            if (validationResult.Error != null) return validationResult.Error;  
-            var booking = await _dbContext.Bookings.FirstOrDefaultAsync(b => b.Id == id);
+            if (validationResult.Error != null) return validationResult.Error;
+            IQueryable<Booking> bookings = _dbContext.Bookings;
+            if (validationResult.Role == TypeRole.Customer) bookings = bookings.Where(b => b.CustomerId == validationResult.CustomerId);
+            var booking = await bookings.FirstOrDefaultAsync(b => b.Id == id);
             if (booking == null) return NotFound();
-            if (validationResult.Role == TypeRole.Customer)
-            {
-                if (validationResult.CustomerId != booking.CustomerId) return Forbid();
-            }
             ResponseBookingDto responseBookingDtos = new ResponseBookingDto()
             {
                 Id = booking.Id,
@@ -114,6 +113,8 @@ namespace Rentcar.Controllers
             if (validationResult.Error != null) return validationResult.Error;
             if (validationResult.Role != TypeRole.Customer) return Forbid();
             if (validationResult.CustomerId == null) return Forbid();
+            var rentalStart = createBookingDto.RentalStart.UtcDateTime;
+            var rentalEnd = createBookingDto.RentalEnd.UtcDateTime;
             var car = await _dbContext.Cars.FirstOrDefaultAsync(c => c.Id == createBookingDto.CarId);
             if (car == null || !car.IsActive) return NotFound();
             if (car.Status != CarStatus.Available) return Conflict("Эта машина недоступна");
@@ -121,10 +122,11 @@ namespace Rentcar.Controllers
             if (receivingBranch == null || !receivingBranch.IsActive) return NotFound();
             var returnBranch = await _dbContext.Branches.FirstOrDefaultAsync(b => b.Id == createBookingDto.ReturnBranchId);
             if (returnBranch == null || !returnBranch.IsActive) return NotFound();
+            if (car.BranchId != createBookingDto.ReceivingBranchId) return Conflict();
             var hasDateConflict = await _dbContext.Bookings
                     .Where(b => b.CarId == createBookingDto.CarId)
                     .Where(b => b.Status == BookingStatus.Active || b.Status == BookingStatus.Pending || b.Status == BookingStatus.Confirmed)
-                    .AnyAsync(b => !(createBookingDto.RentalStart >= b.RentalEnd.AddHours(1)) || !(createBookingDto.RentalEnd.AddHours(1) <= b.RentalStart));
+                    .AnyAsync(b => (rentalEnd.AddHours(1) >  b.RentalStart) && (b.RentalEnd.AddHours(1) > rentalStart));
             if (hasDateConflict) return Conflict("Выбранное время пересекается с уже существующим бронированием");
             int rentalDays = (int)(Math.Ceiling(
                 (createBookingDto.RentalEnd - createBookingDto.RentalStart).TotalHours / 24));
@@ -136,8 +138,8 @@ namespace Rentcar.Controllers
                 CarId = createBookingDto.CarId,
                 ReceivingBranchId = createBookingDto.ReceivingBranchId,
                 ReturnBranchId = createBookingDto.ReturnBranchId,
-                RentalStart = createBookingDto.RentalStart.UtcDateTime,
-                RentalEnd = createBookingDto.RentalEnd.UtcDateTime,
+                RentalStart = rentalStart,
+                RentalEnd = rentalEnd,
                 BookingPricePerDay = bookingPricePerDay,
                 TotalPrice = bookingPricePerDay * rentalDays,
                 CreatedAt = DateTime.UtcNow,
@@ -165,6 +167,8 @@ namespace Rentcar.Controllers
         {
             var validationResult = await ValidateUserAccount();
             if (validationResult.Error != null) return validationResult.Error;
+            var rentalStart = createBookingDto.RentalStart.UtcDateTime;
+            var rentalEnd = createBookingDto.RentalEnd.UtcDateTime;
             IQueryable<Booking> bookings = _dbContext.Bookings;
             if (validationResult.Role == TypeRole.Customer) bookings = bookings.Where(b => b.CustomerId == validationResult.CustomerId);
             var booking = await bookings.FirstOrDefaultAsync(b => b.Id == id);
@@ -179,15 +183,16 @@ namespace Rentcar.Controllers
             var car = await _dbContext.Cars.FirstOrDefaultAsync(c => c.Id == createBookingDto.CarId);
             if (car == null || !car.IsActive) return NotFound();
             if (car.Status != CarStatus.Available) return Conflict("Эта машина недоступна");
-            var hasDateConflict = await bookings.Where(b => b.Id != id)
+            if (car.BranchId != createBookingDto.ReceivingBranchId) return Conflict();
+            var hasDateConflict = await _dbContext.Bookings.Where(b => b.Id != id)
                     .Where(b => b.CarId == createBookingDto.CarId)
                     .Where(b => b.Status == BookingStatus.Active || b.Status == BookingStatus.Pending || b.Status == BookingStatus.Confirmed)
-                    .AnyAsync(b => !(createBookingDto.RentalStart >= b.RentalEnd.AddHours(1)) && !(createBookingDto.RentalEnd.AddHours(1) <= b.RentalStart));
+                    .AnyAsync(b => !(rentalStart >= b.RentalEnd.AddHours(1)) && !(rentalEnd.AddHours(1) <= b.RentalStart));
             if (hasDateConflict) return Conflict("Выбранное время пересекается с уже существующим бронированием");
             var category = await _dbContext.Categories.FirstOrDefaultAsync(c => c.Id == car.CategoryId);
             if (category == null || !category.IsActive) return NotFound();
             int rentalDays = (int)(Math.Ceiling(
-                (createBookingDto.RentalEnd - createBookingDto.RentalStart).TotalHours / 24));
+                (rentalEnd - rentalStart).TotalHours / 24));
             if (booking.CarId != car.Id)
             {
                 booking.BookingPricePerDay = category.BasePricePerDay;
@@ -196,8 +201,8 @@ namespace Rentcar.Controllers
             booking.CarId = createBookingDto.CarId;
             booking.ReceivingBranchId = createBookingDto.ReceivingBranchId;
             booking.ReturnBranchId = createBookingDto.ReturnBranchId;
-            booking.RentalStart = createBookingDto.RentalStart.UtcDateTime;
-            booking.RentalEnd = createBookingDto.RentalEnd.UtcDateTime;
+            booking.RentalStart = rentalStart;
+            booking.RentalEnd = rentalEnd;
             await _dbContext.SaveChangesAsync();
             ResponseBookingDto responseBookingDto = new ResponseBookingDto()
             {
@@ -227,6 +232,44 @@ namespace Rentcar.Controllers
             var timeNow = DateTime.UtcNow;
             if (timeNow >= booking.RentalStart) return Conflict("Нельзя отменить уже начавшееся бронирование");
             booking.Status = BookingStatus.Cancelled;
+            await _dbContext.SaveChangesAsync();
+            return NoContent();
+        }
+
+        [HttpPatch("{id}/status")]
+        public async Task<IActionResult> UpdateStatus (int id, UpdateBookingStatusDto updateBookingStatusDto)
+        {
+            var validationResult = await ValidateUserAccount();
+            if (validationResult.Error != null) return validationResult.Error;
+            if (validationResult.Role != TypeRole.Manager && validationResult.Role != TypeRole.Admin) return Forbid();
+            if (updateBookingStatusDto.Status == null) return BadRequest();
+            BookingStatus bookingStatus = updateBookingStatusDto.Status.Value;
+            if (!(Enum.IsDefined(bookingStatus))) return BadRequest();
+            var booking = await _dbContext.Bookings.FirstOrDefaultAsync (b => b.Id == id);
+            if (booking == null) return NotFound();
+            switch(bookingStatus)
+            {
+                case BookingStatus.Pending:            
+                    return Conflict();
+                case BookingStatus.Confirmed:
+                    if (booking.Status != BookingStatus.Pending) return Conflict();
+                    break;
+                case BookingStatus.Active:
+                    if (booking.Status != BookingStatus.Confirmed) return Conflict();
+                    break;
+                case BookingStatus.Completed:
+                    if (booking.Status != BookingStatus.Active) return Conflict();
+                    break;
+                case BookingStatus.Cancelled:
+                    return Conflict();
+                case BookingStatus.NoShow:
+                    if (booking.Status != BookingStatus.Confirmed) return Conflict();
+                    if (booking.RentalStart.AddMinutes(30) >  DateTime.UtcNow) return Conflict();
+                    break;
+                default: 
+                    return BadRequest();
+            }
+            booking.Status = bookingStatus;
             await _dbContext.SaveChangesAsync();
             return NoContent();
         }
